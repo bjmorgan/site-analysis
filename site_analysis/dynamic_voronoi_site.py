@@ -87,6 +87,17 @@ class DynamicVoronoiSite(Site):
         self.reference_indices = reference_indices
         self._centre_coords: np.ndarray | None = None
         self.reference_center = reference_center
+
+    def __copy__(self) -> DynamicVoronoiSite:
+        """Return a copy of this site with independent geometry attributes."""
+        copied = self.__class__.__new__(self.__class__)
+        copied.__dict__.update(self.__dict__)
+        copied.reference_indices = list(self.reference_indices)
+        if self.reference_center is not None:
+            copied.reference_center = self.reference_center.copy()
+        if self._centre_coords is not None:
+            copied._centre_coords = self._centre_coords.copy()
+        return copied
         
     def __repr__(self) -> str:
         string = ('site_analysis.DynamicVoronoiSite('

@@ -307,13 +307,13 @@ builder.with_commitment(radius={"tet": 0.6, "oct": 1.0})
 ```
 
 #### `with_existing_sites(sites)`
-Uses pre-existing site objects instead of creating new ones.
+Uses pre-existing site objects instead of creating new ones. The built trajectory stores reset copies of these sites, leaving the caller's objects unchanged so the same sites can be safely reused across analyses.
 
 **Parameters:**
 - `sites`: List of site objects
 
 #### `with_existing_atoms(atoms)`
-Uses pre-existing atom objects instead of creating new ones.
+*Deprecated (will be removed in version 2.0):* uses pre-existing atom objects instead of creating new ones, issuing a `FutureWarning`. Use `with_mobile_species()`, or `Trajectory(sites=..., atoms=...)` to track a specific subset of atoms.
 
 **Parameters:**
 - `atoms`: List of atom objects

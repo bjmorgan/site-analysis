@@ -4,6 +4,8 @@ This module provides the VoronoiSite class, which represents a site defined
 by a Voronoi cell centered at a fixed position.
 """
 
+from __future__ import annotations
+import copy
 from site_analysis.site import Site
 import numpy as np
 
@@ -47,6 +49,13 @@ class VoronoiSite(Site):
         """
         super(VoronoiSite, self).__init__(label=label)
         self.frac_coords = frac_coords
+
+    def __copy__(self) -> VoronoiSite:
+        """Return a shallow copy of this site with an independent centre array."""
+        copied = self.__class__.__new__(self.__class__)
+        copied.__dict__.update(self.__dict__)
+        copied.frac_coords = copy.deepcopy(self.frac_coords)
+        return copied
         
     def __repr__(self) -> str:
         """Return a string representation of this Voronoi site.

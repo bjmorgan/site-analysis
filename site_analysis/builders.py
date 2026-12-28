@@ -40,6 +40,7 @@ Examples::
 
 from __future__ import annotations
 
+import warnings
 from pymatgen.core import Structure
 from site_analysis.atom import Atom, atoms_from_structure
 from site_analysis.site import Site
@@ -679,13 +680,28 @@ class TrajectoryBuilder:
         
     def with_existing_atoms(self, atoms: list) -> TrajectoryBuilder:
         """Use existing atom objects.
-        
+
+        Deprecated: use ``with_mobile_species``, or
+        ``Trajectory(sites=..., atoms=...)`` to track a specific subset of
+        atoms. This method will be removed in version 2.0.
+
         Args:
             atoms: list of atom objects
-                
+
         Returns:
             self: For method chaining
+
+        Warns:
+            FutureWarning: Always.
         """
+        warnings.warn(
+            "TrajectoryBuilder.with_existing_atoms is deprecated and will be "
+            "removed in version 2.0; use with_mobile_species, or "
+            "Trajectory(sites=..., atoms=...) to track a specific subset of "
+            "atoms.",
+            FutureWarning,
+            stacklevel=2,
+        )
         self._atoms = atoms
         return self
         

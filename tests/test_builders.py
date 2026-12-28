@@ -448,7 +448,11 @@ class TestTrajectoryBuilder(unittest.TestCase):
 		
 		self.builder.with_structure(self.structure)
 		self.builder.with_existing_sites(mock_sites)
-		self.builder.with_existing_atoms(mock_atoms)
+		with self.assertWarnsRegex(
+			FutureWarning,
+			r"TrajectoryBuilder\.with_existing_atoms is deprecated.*version 2\.0",
+		):
+			self.builder.with_existing_atoms(mock_atoms)
 		
 		# Call build
 		result = self.builder.build()
@@ -460,6 +464,64 @@ class TestTrajectoryBuilder(unittest.TestCase):
 		mock_trajectory_class.assert_called_once()
 		args, kwargs = mock_trajectory_class.call_args
 		self.assertEqual(kwargs['atoms'], mock_atoms)
+
+	def test_with_existing_atoms_deprecated_still_works(self):
+		"""with_existing_atoms emits FutureWarning (removed in 2.0) and still works."""
+		from site_analysis.atom import Atom
+		from site_analysis.spherical_site import SphericalSite
+
+		atoms = [Atom(index=0, species_string="Li")]
+		sites = [SphericalSite(frac_coords=np.array([0.0, 0.0, 0.0]), rcut=1.0)]
+		with self.assertWarnsRegex(
+			FutureWarning,
+			r"with_existing_atoms.*deprecated.*2\.0.*with_mobile_species.*Trajectory",
+		):
+			self.builder.with_existing_atoms(atoms)
+		trajectory = (
+			self.builder
+			.with_structure(self.structure)
+			.with_existing_sites(sites)
+			.build()
+		)
+		self.assertEqual([a.index for a in trajectory.atoms], [0])
+		self.assertIsNot(trajectory.atoms[0], atoms[0])
+
+	def test_with_existing_sites_reused_across_builds(self):
+		"""Reusing sites via with_existing_sites produces independent trajectories."""
+		from site_analysis.spherical_site import SphericalSite
+
+		Site.reset_index()
+		sites = [
+			SphericalSite(frac_coords=np.array([0.0, 0.0, 0.0]), rcut=2.0, label="a"),
+			SphericalSite(frac_coords=np.array([0.5, 0.5, 0.5]), rcut=2.0, label="b"),
+		]
+		t1 = (
+			TrajectoryBuilder()
+			.with_structure(self.structure)
+			.with_mobile_species("Li")
+			.with_existing_sites(sites)
+			.build()
+		)
+		t1.append_timestep(self.structure, t=1)
+
+		t2 = (
+			TrajectoryBuilder()
+			.with_structure(self.structure)
+			.with_mobile_species("Li")
+			.with_existing_sites(sites)
+			.with_commitment(radius=0.5)
+			.build()
+		)
+		t2.append_timestep(self.structure, t=1)
+
+		# Original sites are untouched and both trajectories keep their own results.
+		self.assertEqual(sites[0].trajectory, [])
+		self.assertEqual(sites[0].contains_atoms, [])
+		self.assertEqual(len(t1.sites[0].trajectory), 1)
+		self.assertEqual(len(t2.sites[0].trajectory), 1)
+		self.assertIsNot(t1.sites[0], sites[0])
+		self.assertIsNot(t2.sites[0], sites[0])
+		self.assertIsNot(t1.sites[0], t2.sites[0])
 		
 	def test_with_structure_alignment(self):
 		"""Test setting alignment options."""

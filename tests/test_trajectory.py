@@ -80,27 +80,39 @@ class TrajectoryInitializationTestCase(unittest.TestCase):
             Trajectory(atoms=[Atom(index=0)], sites=["foo"])
 
     def test_init_resets_reused_atoms(self):
-        """Atoms that carry history from an earlier analysis start afresh."""
+        """Copied atoms start afresh while the caller's atoms are left unchanged."""
         site = SphericalSite(frac_coords=np.array([0.5, 0.5, 0.5]), rcut=1.0)
         atom = Atom(index=0)
         atom.trajectory = [0, 0]
         atom.update_recent_site(0)
         atom.committed_site = 0
-        Trajectory(atoms=[atom], sites=[site])
-        self.assertEqual(atom.trajectory, [])
-        self.assertIsNone(atom.most_recent_site)
-        self.assertIsNone(atom.committed_site)
+        trajectory = Trajectory(atoms=[atom], sites=[site])
+        # Trajectory's copy is reset
+        self.assertIsNot(trajectory.atoms[0], atom)
+        self.assertEqual(trajectory.atoms[0].trajectory, [])
+        self.assertIsNone(trajectory.atoms[0].most_recent_site)
+        self.assertIsNone(trajectory.atoms[0].committed_site)
+        # Caller's original atom is untouched
+        self.assertEqual(atom.trajectory, [0, 0])
+        self.assertEqual(atom.most_recent_site, 0)
+        self.assertEqual(atom.committed_site, 0)
 
     def test_init_resets_reused_sites(self):
-        """Sites that carry history from an earlier analysis start afresh."""
+        """Copied sites start afresh while the caller's sites are left unchanged."""
         site = SphericalSite(frac_coords=np.array([0.5, 0.5, 0.5]), rcut=1.0)
         site.trajectory = [[0], [0]]
         site.contains_atoms = [0]
         site.transitions[1] += 2
-        Trajectory(atoms=[Atom(index=0)], sites=[site])
-        self.assertEqual(site.trajectory, [])
-        self.assertEqual(site.contains_atoms, [])
-        self.assertEqual(site.transitions, Counter())
+        trajectory = Trajectory(atoms=[Atom(index=0)], sites=[site])
+        # Trajectory's copy is reset
+        self.assertIsNot(trajectory.sites[0], site)
+        self.assertEqual(trajectory.sites[0].trajectory, [])
+        self.assertEqual(trajectory.sites[0].contains_atoms, [])
+        self.assertEqual(trajectory.sites[0].transitions, Counter())
+        # Caller's original site is untouched
+        self.assertEqual(site.trajectory, [[0], [0]])
+        self.assertEqual(site.contains_atoms, [0])
+        self.assertEqual(site.transitions, Counter({1: 2}))
 
 
 class TrajectoryFunctionalityTestCase(unittest.TestCase):
@@ -137,10 +149,16 @@ class TrajectoryFunctionalityTestCase(unittest.TestCase):
         self.trajectory = Trajectory(sites=self.sites, atoms=self.atoms)
     
     def test_initialization(self):
-        """Test that Trajectory initializes correctly."""
-        # Check that the sites and atoms were stored
-        self.assertEqual(self.trajectory.sites, self.sites)
-        self.assertEqual(self.trajectory.atoms, self.atoms)
+        """Test that Trajectory initializes correctly with copied sites and atoms."""
+        # Check that copies of sites and atoms were stored
+        self.assertEqual(len(self.trajectory.sites), len(self.sites))
+        self.assertEqual(len(self.trajectory.atoms), len(self.atoms))
+        self.assertEqual([s.index for s in self.trajectory.sites], [s.index for s in self.sites])
+        self.assertEqual([a.index for a in self.trajectory.atoms], [a.index for a in self.atoms])
+        for traj_site, orig_site in zip(self.trajectory.sites, self.sites):
+            self.assertIsNot(traj_site, orig_site)
+        for traj_atom, orig_atom in zip(self.trajectory.atoms, self.atoms):
+            self.assertIsNot(traj_atom, orig_atom)
         
         # Check initial state
         self.assertEqual(len(self.trajectory.timesteps), 0)
@@ -154,18 +172,18 @@ class TrajectoryFunctionalityTestCase(unittest.TestCase):
     def test_sites_are_the_site_collection_sites(self):
         """Changing the caller's list of sites afterwards does not change the trajectory's sites."""
         self.sites.append(SphericalSite(frac_coords=np.array([0.9, 0.9, 0.9]), rcut=0.3))
-        self.assertEqual(self.trajectory.sites, [self.site1, self.site2])
+        self.assertEqual([s.index for s in self.trajectory.sites], [self.site1.index, self.site2.index])
         self.assertIs(self.trajectory.sites, self.trajectory.site_collection.sites)
 
     def test_atom_by_index(self):
         """Test retrieving an atom by index."""
-        self.assertIs(self.trajectory.atom_by_index(0), self.atom1)
-        self.assertIs(self.trajectory.atom_by_index(1), self.atom2)
+        self.assertIs(self.trajectory.atom_by_index(0), self.trajectory.atoms[0])
+        self.assertIs(self.trajectory.atom_by_index(1), self.trajectory.atoms[1])
     
     def test_site_by_index(self):
         """Test retrieving a site by index."""
-        self.assertIs(self.trajectory.site_by_index(self.site1.index), self.site1)
-        self.assertIs(self.trajectory.site_by_index(self.site2.index), self.site2)
+        self.assertIs(self.trajectory.site_by_index(self.site1.index), self.trajectory.sites[0])
+        self.assertIs(self.trajectory.site_by_index(self.site2.index), self.trajectory.sites[1])
     
     def test_analyse_structure_delegates_to_site_collection(self):
         """Test that analyse_structure delegates to site_collection.analyse_structure."""
@@ -193,16 +211,19 @@ class TrajectoryFunctionalityTestCase(unittest.TestCase):
         # Call the method
         trajectory.analyse_structure(mock_structure)
         
-        # Verify it delegates correctly
-        trajectory.site_collection.analyse_structure.assert_called_once_with(mock_atoms, mock_structure)
+        # Verify it delegates correctly with the trajectory's copied atoms
+        trajectory.site_collection.analyse_structure.assert_called_once_with(trajectory.atoms, mock_structure)
     
     def test_append_timestep(self):
         """Test that append_timestep correctly adds a timestep."""
+        traj_atom1, traj_atom2 = self.trajectory.atoms
+        traj_site1, traj_site2 = self.trajectory.sites
+
         # Pre-assign atoms to sites for simplicity
-        self.atom1.in_site = self.site1.index
-        self.atom2.in_site = self.site2.index
-        self.site1.contains_atoms = [0]
-        self.site2.contains_atoms = [1]
+        traj_atom1.in_site = traj_site1.index
+        traj_atom2.in_site = traj_site2.index
+        traj_site1.contains_atoms = [0]
+        traj_site2.contains_atoms = [1]
         
         # Append a timestep
         self.trajectory.append_timestep(self.structure, t=42)
@@ -212,18 +233,18 @@ class TrajectoryFunctionalityTestCase(unittest.TestCase):
         self.assertEqual(self.trajectory.timesteps[0], 42)
         
         # Check atom trajectories were updated
-        self.assertEqual(len(self.atom1.trajectory), 1)
-        self.assertEqual(self.atom1.trajectory[0], self.site1.index)
+        self.assertEqual(len(traj_atom1.trajectory), 1)
+        self.assertEqual(traj_atom1.trajectory[0], traj_site1.index)
         
-        self.assertEqual(len(self.atom2.trajectory), 1)
-        self.assertEqual(self.atom2.trajectory[0], self.site2.index)
+        self.assertEqual(len(traj_atom2.trajectory), 1)
+        self.assertEqual(traj_atom2.trajectory[0], traj_site2.index)
         
         # Check site trajectories were updated
-        self.assertEqual(len(self.site1.trajectory), 1)
-        self.assertEqual(self.site1.trajectory[0], [0])  # Contains atom 0
+        self.assertEqual(len(traj_site1.trajectory), 1)
+        self.assertEqual(traj_site1.trajectory[0], [0])  # Contains atom 0
         
-        self.assertEqual(len(self.site2.trajectory), 1)
-        self.assertEqual(self.site2.trajectory[0], [1])  # Contains atom 1
+        self.assertEqual(len(traj_site2.trajectory), 1)
+        self.assertEqual(traj_site2.trajectory[0], [1])  # Contains atom 1
     
     def test_append_timestep_with_t_zero(self):
         """Test that append_timestep records timestep t=0."""
@@ -241,19 +262,22 @@ class TrajectoryFunctionalityTestCase(unittest.TestCase):
         # Check timesteps are cleared
         self.assertEqual(len(self.trajectory.timesteps), 0)
         
+        traj_atom1, traj_atom2 = self.trajectory.atoms
+        traj_site1, traj_site2 = self.trajectory.sites
+
         # Check atoms are reset
-        self.assertIsNone(self.atom1.in_site)
-        self.assertIsNone(self.atom2.in_site)
-        self.assertEqual(len(self.atom1.trajectory), 0)
-        self.assertEqual(len(self.atom2.trajectory), 0)
-        self.assertIsNone(self.atom1.most_recent_site)
-        self.assertIsNone(self.atom2.most_recent_site)
+        self.assertIsNone(traj_atom1.in_site)
+        self.assertIsNone(traj_atom2.in_site)
+        self.assertEqual(len(traj_atom1.trajectory), 0)
+        self.assertEqual(len(traj_atom2.trajectory), 0)
+        self.assertIsNone(traj_atom1.most_recent_site)
+        self.assertIsNone(traj_atom2.most_recent_site)
         
         # Check sites are reset
-        self.assertEqual(len(self.site1.contains_atoms), 0)
-        self.assertEqual(len(self.site2.contains_atoms), 0)
-        self.assertEqual(len(self.site1.trajectory), 0)
-        self.assertEqual(len(self.site2.trajectory), 0)
+        self.assertEqual(len(traj_site1.contains_atoms), 0)
+        self.assertEqual(len(traj_site2.contains_atoms), 0)
+        self.assertEqual(len(traj_site1.trajectory), 0)
+        self.assertEqual(len(traj_site2.trajectory), 0)
     
     def test_trajectory_from_structures(self):
         """Test generating a trajectory from a list of structures."""
@@ -268,18 +292,18 @@ class TrajectoryFunctionalityTestCase(unittest.TestCase):
         self.assertEqual(self.trajectory.timesteps, [1, 2])  # Should be 1-indexed
         
         # Check atom trajectories length
-        self.assertEqual(len(self.atom1.trajectory), 2)
-        self.assertEqual(len(self.atom2.trajectory), 2)
+        self.assertEqual(len(self.trajectory.atoms[0].trajectory), 2)
+        self.assertEqual(len(self.trajectory.atoms[1].trajectory), 2)
         
         # Check site trajectories length
-        self.assertEqual(len(self.site1.trajectory), 2)
-        self.assertEqual(len(self.site2.trajectory), 2)
+        self.assertEqual(len(self.trajectory.sites[0].trajectory), 2)
+        self.assertEqual(len(self.trajectory.sites[1].trajectory), 2)
     
     def test_geometric_sites_property(self):
         """Test the geometric_sites property."""
         # Assign atoms to sites
-        self.atom1.in_site = self.site1.index
-        self.atom2.in_site = self.site2.index
+        self.trajectory.atoms[0].in_site = self.site1.index
+        self.trajectory.atoms[1].in_site = self.site2.index
         
         # Check the property
         geometric_sites = self.trajectory.geometric_sites
@@ -289,8 +313,8 @@ class TrajectoryFunctionalityTestCase(unittest.TestCase):
 
     def test_atom_sites_is_deprecated(self):
         """atom_sites warns and gives the geometric sites without commitment."""
-        self.atom1.in_site = self.site1.index
-        self.atom2.in_site = None
+        self.trajectory.atoms[0].in_site = self.site1.index
+        self.trajectory.atoms[1].in_site = None
         with self.assertWarns(FutureWarning):
             atom_sites = self.trajectory.atom_sites
         self.assertEqual(atom_sites, self.trajectory.geometric_sites)
@@ -298,8 +322,8 @@ class TrajectoryFunctionalityTestCase(unittest.TestCase):
     def test_site_occupations_property(self):
         """Test the site_occupations property."""
         # Assign atoms to sites
-        self.site1.contains_atoms = [0]
-        self.site2.contains_atoms = [1]
+        self.trajectory.sites[0].contains_atoms = [0]
+        self.trajectory.sites[1].contains_atoms = [1]
         
         # Check the property
         occupations = self.trajectory.site_occupations
@@ -310,11 +334,11 @@ class TrajectoryFunctionalityTestCase(unittest.TestCase):
     def test_trajectory_properties(self):
         """Test atoms_trajectory and sites_trajectory properties."""
         # Setup with two timesteps
-        self.atom1.trajectory = [self.site1.index, self.site1.index]
-        self.atom2.trajectory = [self.site2.index, self.site2.index]
+        self.trajectory.atoms[0].trajectory = [self.site1.index, self.site1.index]
+        self.trajectory.atoms[1].trajectory = [self.site2.index, self.site2.index]
         
-        self.site1.trajectory = [[0], [0]]
-        self.site2.trajectory = [[1], [1]]
+        self.trajectory.sites[0].trajectory = [[0], [0]]
+        self.trajectory.sites[1].trajectory = [[1], [1]]
         
         # Check atoms_trajectory
         at = self.trajectory.atoms_trajectory
@@ -364,7 +388,7 @@ class TrajectoryFunctionalityTestCase(unittest.TestCase):
 
         self.trajectory.site_collection.assign_site_occupations.assert_called_once()
         args = self.trajectory.site_collection.assign_site_occupations.call_args[0]
-        self.assertIs(args[0], self.atoms)
+        self.assertIs(args[0], self.trajectory.atoms)
         np.testing.assert_array_equal(args[1], self.structure.lattice.matrix)
     
     def test_trajectory_from_structures_with_progress(self):
@@ -524,11 +548,13 @@ class TrajectoryFunctionalityTestCase(unittest.TestCase):
 
         trajectory.append_timestep(structure, t=1)
         self.assertTrue(trajectory.site_collection._centre_groups[0].initialised)
+        self.assertIsNotNone(trajectory.sites[0]._centre_coords)
+        self.assertIsNotNone(trajectory.sites[1]._centre_coords)
 
         trajectory.reset()
         self.assertFalse(trajectory.site_collection._centre_groups[0].initialised)
-        self.assertIsNone(site1._centre_coords)
-        self.assertIsNone(site2._centre_coords)
+        self.assertIsNone(trajectory.sites[0]._centre_coords)
+        self.assertIsNone(trajectory.sites[1]._centre_coords)
 
     def test_write_site_summaries_integration(self):
         """Integration test that actually writes a file."""
@@ -568,12 +594,15 @@ class TransitionCountsBySiteTestCase(unittest.TestCase):
 
     def setUp(self):
         Site._newid = 0
-        self.site0 = SphericalSite(frac_coords=np.array([0.0, 0.0, 0.0]), rcut=0.3, label="A")
-        self.site1 = SphericalSite(frac_coords=np.array([0.5, 0.5, 0.5]), rcut=0.3, label="B")
-        self.site2 = SphericalSite(frac_coords=np.array([0.5, 0.0, 0.5]), rcut=0.3)
-        self.sites = [self.site0, self.site1, self.site2]
+        sites = [
+            SphericalSite(frac_coords=np.array([0.0, 0.0, 0.0]), rcut=0.3, label="A"),
+            SphericalSite(frac_coords=np.array([0.5, 0.5, 0.5]), rcut=0.3, label="B"),
+            SphericalSite(frac_coords=np.array([0.5, 0.0, 0.5]), rcut=0.3),
+        ]
         self.atoms = [Atom(index=0)]
-        self.trajectory = Trajectory(sites=self.sites, atoms=self.atoms)
+        self.trajectory = Trajectory(sites=sites, atoms=self.atoms)
+        self.site0, self.site1, self.site2 = self.trajectory.sites
+        self.sites = self.trajectory.sites
 
     def test_all_sites_have_transitions(self):
         """Test correct counts with transitions on every site."""
@@ -642,13 +671,16 @@ class TransitionCountsByLabelTestCase(unittest.TestCase):
     def setUp(self):
         Site._newid = 0
         # Two sites labelled "A", one labelled "B", one unlabelled
-        self.site0 = SphericalSite(frac_coords=np.array([0.0, 0.0, 0.0]), rcut=0.3, label="A")
-        self.site1 = SphericalSite(frac_coords=np.array([0.25, 0.25, 0.25]), rcut=0.3, label="A")
-        self.site2 = SphericalSite(frac_coords=np.array([0.5, 0.5, 0.5]), rcut=0.3, label="B")
-        self.site3 = SphericalSite(frac_coords=np.array([0.75, 0.75, 0.75]), rcut=0.3)
-        self.sites = [self.site0, self.site1, self.site2, self.site3]
+        sites = [
+            SphericalSite(frac_coords=np.array([0.0, 0.0, 0.0]), rcut=0.3, label="A"),
+            SphericalSite(frac_coords=np.array([0.25, 0.25, 0.25]), rcut=0.3, label="A"),
+            SphericalSite(frac_coords=np.array([0.5, 0.5, 0.5]), rcut=0.3, label="B"),
+            SphericalSite(frac_coords=np.array([0.75, 0.75, 0.75]), rcut=0.3),
+        ]
         self.atoms = [Atom(index=0)]
-        self.trajectory = Trajectory(sites=self.sites, atoms=self.atoms)
+        self.trajectory = Trajectory(sites=sites, atoms=self.atoms)
+        self.site0, self.site1, self.site2, self.site3 = self.trajectory.sites
+        self.sites = self.trajectory.sites
 
     def test_basic_label_aggregation(self):
         """Test that transitions from sites sharing a label are summed."""
@@ -716,12 +748,15 @@ class TransitionProbabilitiesTestCase(unittest.TestCase):
 
     def setUp(self):
         Site._newid = 0
-        self.site0 = SphericalSite(frac_coords=np.array([0.0, 0.0, 0.0]), rcut=0.3, label="A")
-        self.site1 = SphericalSite(frac_coords=np.array([0.5, 0.5, 0.5]), rcut=0.3, label="B")
-        self.site2 = SphericalSite(frac_coords=np.array([0.5, 0.0, 0.5]), rcut=0.3, label="C")
-        self.sites = [self.site0, self.site1, self.site2]
+        sites = [
+            SphericalSite(frac_coords=np.array([0.0, 0.0, 0.0]), rcut=0.3, label="A"),
+            SphericalSite(frac_coords=np.array([0.5, 0.5, 0.5]), rcut=0.3, label="B"),
+            SphericalSite(frac_coords=np.array([0.5, 0.0, 0.5]), rcut=0.3, label="C"),
+        ]
         self.atoms = [Atom(index=0)]
-        self.trajectory = Trajectory(sites=self.sites, atoms=self.atoms)
+        self.trajectory = Trajectory(sites=sites, atoms=self.atoms)
+        self.site0, self.site1, self.site2 = self.trajectory.sites
+        self.sites = self.trajectory.sites
 
     def test_basic_normalisation(self):
         """Test row-normalised probabilities sum to 1.0."""
@@ -749,12 +784,15 @@ class TransitionCustomKeysTestCase(unittest.TestCase):
 
     def setUp(self):
         Site._newid = 0
-        self.site0 = SphericalSite(frac_coords=np.array([0.0, 0.0, 0.0]), rcut=0.3, label="A")
-        self.site1 = SphericalSite(frac_coords=np.array([0.5, 0.5, 0.5]), rcut=0.3, label="B")
-        self.site2 = SphericalSite(frac_coords=np.array([0.5, 0.0, 0.5]), rcut=0.3, label="C")
-        self.sites = [self.site0, self.site1, self.site2]
+        sites = [
+            SphericalSite(frac_coords=np.array([0.0, 0.0, 0.0]), rcut=0.3, label="A"),
+            SphericalSite(frac_coords=np.array([0.5, 0.5, 0.5]), rcut=0.3, label="B"),
+            SphericalSite(frac_coords=np.array([0.5, 0.0, 0.5]), rcut=0.3, label="C"),
+        ]
         self.atoms = [Atom(index=0)]
-        self.trajectory = Trajectory(sites=self.sites, atoms=self.atoms)
+        self.trajectory = Trajectory(sites=sites, atoms=self.atoms)
+        self.site0, self.site1, self.site2 = self.trajectory.sites
+        self.sites = self.trajectory.sites
 
     def test_custom_key_order_by_site(self):
         """Test that custom keys reorder rows and columns for counts."""
@@ -910,10 +948,12 @@ class TrajectoryTransitionCountingTestCase(unittest.TestCase):
 
     def setUp(self):
         Site._newid = 0
-        self.site_a = SphericalSite(frac_coords=np.array([0.25, 0.25, 0.25]), rcut=0.5)
-        self.site_b = SphericalSite(frac_coords=np.array([0.75, 0.25, 0.25]), rcut=0.5)
-        self.atom = Atom(index=0)
-        self.trajectory = Trajectory(sites=[self.site_a, self.site_b], atoms=[self.atom])
+        site_a = SphericalSite(frac_coords=np.array([0.25, 0.25, 0.25]), rcut=0.5)
+        site_b = SphericalSite(frac_coords=np.array([0.75, 0.25, 0.25]), rcut=0.5)
+        atom = Atom(index=0)
+        self.trajectory = Trajectory(sites=[site_a, site_b], atoms=[atom])
+        self.site_a, self.site_b = self.trajectory.sites
+        self.atom = self.trajectory.atoms[0]
         lattice = Lattice.cubic(10.0)
         self.in_a = Structure(lattice, ["Li"], [[0.25, 0.25, 0.25]])
         self.between = Structure(lattice, ["Li"], [[0.5, 0.25, 0.25]])
@@ -986,8 +1026,8 @@ class TrajectoryCommitmentTestCase(unittest.TestCase):
         trajectory.trajectory_from_structures(
             [self.frame("a_core"), self.frame("b_edge"), self.frame("a_core")])
         self.assertEqual(trajectory.atoms[0].trajectory, [0, 0, 0])
-        self.assertEqual(self.site_a.transitions, Counter())
-        self.assertEqual(self.site_b.trajectory, [[], [], []])
+        self.assertEqual(trajectory.sites[0].transitions, Counter())
+        self.assertEqual(trajectory.sites[1].trajectory, [[], [], []])
 
     def test_transition_recorded_on_entering_new_core(self):
         """A -> B outside its core -> B core records one A -> B transition."""
@@ -995,7 +1035,7 @@ class TrajectoryCommitmentTestCase(unittest.TestCase):
         trajectory.trajectory_from_structures(
             [self.frame("a_core"), self.frame("b_edge"), self.frame("b_core")])
         self.assertEqual(trajectory.atoms[0].trajectory, [0, 0, 1])
-        self.assertEqual(self.site_a.transitions, {1: 1})
+        self.assertEqual(trajectory.sites[0].transitions, {1: 1})
 
     def test_atom_stays_committed_through_gap(self):
         """A -> gap -> B core gives [A, A, B] and one A -> B transition."""
@@ -1003,7 +1043,7 @@ class TrajectoryCommitmentTestCase(unittest.TestCase):
         trajectory.trajectory_from_structures(
             [self.frame("a_core"), self.frame("gap"), self.frame("b_core")])
         self.assertEqual(trajectory.atoms[0].trajectory, [0, 0, 1])
-        self.assertEqual(self.site_a.transitions, {1: 1})
+        self.assertEqual(trajectory.sites[0].transitions, {1: 1})
 
     def test_first_assignment_commits_outside_core(self):
         """In its first assigned frame an atom commits to its site, core or not."""
@@ -1011,24 +1051,24 @@ class TrajectoryCommitmentTestCase(unittest.TestCase):
         trajectory.trajectory_from_structures(
             [self.frame("b_edge"), self.frame("b_edge")])
         self.assertEqual(trajectory.atoms[0].trajectory, [1, 1])
-        self.assertEqual(self.site_b.transitions, Counter())
+        self.assertEqual(trajectory.sites[1].transitions, Counter())
 
     def test_points_follow_geometric_site(self):
         """Positions are recorded with the site the atom is in, not its committed site."""
         trajectory = self.make_trajectory()
         trajectory.trajectory_from_structures(
             [self.frame("a_core"), self.frame("b_edge")])
-        self.assertEqual(len(self.site_a.points), 1)
-        self.assertEqual(len(self.site_b.points), 1)
-        self.assertEqual(self.site_b.trajectory, [[], []])
+        self.assertEqual(len(trajectory.sites[0].points), 1)
+        self.assertEqual(len(trajectory.sites[1].points), 1)
+        self.assertEqual(trajectory.sites[1].trajectory, [[], []])
 
     def test_site_can_hold_two_atoms(self):
         """An atom in transit and a newly committed atom can share a site."""
         trajectory = self.make_trajectory(n_atoms=2)
         trajectory.trajectory_from_structures(
             [self.frame("a_core", "b_core"), self.frame("b_edge", "a_core")])
-        self.assertEqual(self.site_a.trajectory[1], [0, 1])
-        self.assertEqual(self.site_b.trajectory[1], [])
+        self.assertEqual(trajectory.sites[0].trajectory[1], [0, 1])
+        self.assertEqual(trajectory.sites[1].trajectory[1], [])
 
     def test_excursion_stays_in_one_residence_run(self):
         """An excursion that does not commit stays inside one residence run."""
@@ -1037,7 +1077,7 @@ class TrajectoryCommitmentTestCase(unittest.TestCase):
             [self.frame(p) for p in
              ("b_core", "a_core", "a_core", "b_edge", "a_core", "b_core")])
         self.assertEqual(trajectory.atoms[0].trajectory, [1, 0, 0, 0, 0, 1])
-        self.assertEqual(self.site_a.residence_times(), (4,))
+        self.assertEqual(trajectory.sites[0].residence_times(), (4,))
 
     def test_radius_per_label(self):
         """Each site uses the commitment radius for its label."""
@@ -1045,7 +1085,7 @@ class TrajectoryCommitmentTestCase(unittest.TestCase):
         trajectory.trajectory_from_structures(
             [self.frame("a_core"), self.frame("b_edge"), self.frame("a_edge")])
         self.assertEqual(trajectory.atoms[0].trajectory, [0, 1, 1])
-        self.assertEqual(self.site_a.transitions, {1: 1})
+        self.assertEqual(trajectory.sites[0].transitions, {1: 1})
 
     def test_recent_site_follows_geometric_site(self):
         """An atom in transit has its geometric site as its most recent site."""
@@ -1064,7 +1104,7 @@ class TrajectoryCommitmentTestCase(unittest.TestCase):
         self.assertEqual(trajectory.geometric_sites, [1])
         self.assertEqual(trajectory.committed_sites, [0])
         self.assertEqual(trajectory.site_occupations, [[], [0]])
-        self.assertEqual(self.site_a.transitions, Counter())
+        self.assertEqual(trajectory.sites[0].transitions, Counter())
         trajectory.analyse_structure(self.frame("gap"))
         self.assertEqual(trajectory.geometric_sites, [None])
         self.assertEqual(trajectory.committed_sites, [0])
@@ -1089,8 +1129,8 @@ class TrajectoryCommitmentTestCase(unittest.TestCase):
         self.assertEqual(atom.in_site, 1)
         self.assertEqual(atom.committed_site, 0)
         self.assertEqual(atom.trajectory, [0, 0])
-        self.assertEqual(self.site_a.contains_atoms, [0])
-        self.assertEqual(self.site_b.contains_atoms, [])
+        self.assertEqual(trajectory.sites[0].contains_atoms, [0])
+        self.assertEqual(trajectory.sites[1].contains_atoms, [])
 
     def test_geometric_trajectory_holds_the_geometric_sites(self):
         """geometric_trajectory records the site the atom is inside at each
@@ -1149,14 +1189,15 @@ class TrajectoryCommitmentTestCase(unittest.TestCase):
         self.assertIsNone(trajectory.atoms[0].committed_site)
 
     def test_new_trajectory_clears_committed_sites(self):
-        """Atoms reused in a new Trajectory start with no committed site."""
+        """Atoms reused in a new Trajectory start with no committed site while leaving the first untouched."""
         atom = Atom(index=0)
         first = Trajectory(sites=[self.site_a, self.site_b], atoms=[atom],
                            commitment_radius=0.5)
         first.append_timestep(self.frame("a_core"))
-        Trajectory(sites=[self.site_a, self.site_b], atoms=[atom],
-                   commitment_radius=0.5)
-        self.assertIsNone(atom.committed_site)
+        second = Trajectory(sites=first.sites, atoms=first.atoms,
+                            commitment_radius=0.5)
+        self.assertIsNone(second.atoms[0].committed_site)
+        self.assertEqual(first.atoms[0].committed_site, self.site_a.index)
 
     def test_invalid_radius_leaves_committed_sites_unchanged(self):
         """A Trajectory that fails validation does not clear its atoms' committed sites."""
@@ -1165,9 +1206,9 @@ class TrajectoryCommitmentTestCase(unittest.TestCase):
                            commitment_radius=0.5)
         first.append_timestep(self.frame("a_core"))
         with self.assertRaises(ValueError):
-            Trajectory(sites=[self.site_a, self.site_b], atoms=[atom],
+            Trajectory(sites=first.sites, atoms=first.atoms,
                        commitment_radius=-1.0)
-        self.assertEqual(atom.committed_site, self.site_a.index)
+        self.assertEqual(first.atoms[0].committed_site, self.site_a.index)
 
     def test_atom_unassigned_at_first_commits_on_first_assignment(self):
         """An atom in no site at first commits to the first site it is assigned to."""
@@ -1175,7 +1216,7 @@ class TrajectoryCommitmentTestCase(unittest.TestCase):
         trajectory.trajectory_from_structures(
             [self.frame("gap"), self.frame("b_edge"), self.frame("b_edge")])
         self.assertEqual(trajectory.atoms[0].trajectory, [None, 1, 1])
-        self.assertEqual(self.site_b.transitions, Counter())
+        self.assertEqual(trajectory.sites[1].transitions, Counter())
 
     def test_move_through_one_site_into_another_core(self):
         """Committed to A, through B outside its core, into C's core records A -> C."""
@@ -1189,8 +1230,8 @@ class TrajectoryCommitmentTestCase(unittest.TestCase):
             [Structure(lattice, ["Li"], [[x, 0.5, 0.5]]) for x in (0.2, 0.475, 0.6)])
         self.assertEqual(trajectory.atoms[0].trajectory,
                          [site_a.index, site_a.index, site_c.index])
-        self.assertEqual(site_a.transitions, {site_c.index: 1})
-        self.assertEqual(site_b.transitions, Counter())
+        self.assertEqual(trajectory.sites[0].transitions, {site_c.index: 1})
+        self.assertEqual(trajectory.sites[1].transitions, Counter())
 
     def test_core_reached_across_periodic_boundary(self):
         """The core check uses the minimum-image distance across the cell boundary."""
@@ -1210,8 +1251,8 @@ class TrajectoryCommitmentTestCase(unittest.TestCase):
         trajectory.trajectory_from_structures(
             [self.frame("a_core"), self.frame("b_edge"), self.frame("a_core")])
         self.assertEqual(trajectory.atoms[0].trajectory, [0, 1, 0])
-        self.assertEqual(self.site_a.transitions, {1: 1})
-        self.assertEqual(self.site_b.transitions, {0: 1})
+        self.assertEqual(trajectory.sites[0].transitions, {1: 1})
+        self.assertEqual(trajectory.sites[1].transitions, {0: 1})
 
 
     def commitment_candidate(self, trajectory, frac_coords):
@@ -1268,7 +1309,7 @@ class PolyhedralCommitmentTestCase(unittest.TestCase):
             self.frame((5.4, 5.0, 5.0), shift=(0.0, 1.0, 0.0)),
         ])
         self.assertEqual(self.trajectory.atoms[0].trajectory, [0, 0, 1])
-        self.assertEqual(self.tet_a.transitions, {1: 1})
+        self.assertEqual(self.trajectory.sites[0].transitions, {1: 1})
 
 
 class DynamicVoronoiCommitmentTestCase(unittest.TestCase):
@@ -1302,7 +1343,7 @@ class DynamicVoronoiCommitmentTestCase(unittest.TestCase):
             self.frame((7.0, 5.0, 5.0), shift=(0.0, 1.0, 0.0)),
         ])
         self.assertEqual(self.trajectory.atoms[0].trajectory, [0, 0, 1])
-        self.assertEqual(self.site_a.transitions, {1: 1})
+        self.assertEqual(self.trajectory.sites[0].transitions, {1: 1})
 
 
 class TransitionEventsDerivationTestCase(unittest.TestCase):
@@ -1319,7 +1360,7 @@ class TransitionEventsDerivationTestCase(unittest.TestCase):
             atom_indices = list(range(len(atom_trajectories)))
         atoms = [Atom(index=i) for i in atom_indices]
         trajectory = Trajectory(sites=self.sites, atoms=atoms)
-        for atom, sites in zip(atoms, atom_trajectories):
+        for atom, sites in zip(trajectory.atoms, atom_trajectories):
             atom.trajectory = list(sites)
         n_frames = len(atom_trajectories[0])
         trajectory.timesteps = (list(range(1, n_frames + 1))
@@ -1471,7 +1512,7 @@ class EntryFramesFromHandBuiltTrajectoriesTestCase(unittest.TestCase):
             atom_indices = list(range(len(committed)))
         atoms = [Atom(index=i) for i in atom_indices]
         trajectory = Trajectory(sites=self.sites, atoms=atoms, commitment_radius=0.5)
-        for atom, counted, inside in zip(atoms, committed, geometric):
+        for atom, counted, inside in zip(trajectory.atoms, committed, geometric):
             atom.trajectory = list(counted)
             atom.geometric_trajectory = list(inside)
         n_frames = len(committed[0])
@@ -1587,6 +1628,235 @@ class EntryFramesFromAnalysisTestCase(unittest.TestCase):
                 self.assertNotEqual(inside[event.entry_frame - 1][column], event.to_site)
             self.assertGreater(event.entry_frame, previous_frame.get(event.atom, -1))
             previous_frame[event.atom] = event.frame
+
+
+class TrajectoryCopyIsolationTestCase(unittest.TestCase):
+    """Tests that Trajectory copies its atoms and sites and isolates state."""
+
+    def setUp(self):
+        Site.reset_index()
+        self.lattice = Lattice.cubic(10.0)
+
+    def test_two_trajectories_from_same_sites_and_atoms_are_independent(self):
+        """Building and running a second trajectory does not clear or mix with the first."""
+        sites = [
+            SphericalSite(frac_coords=np.array([0.3, 0.5, 0.5]), rcut=1.9, label="a"),
+            SphericalSite(frac_coords=np.array([0.7, 0.5, 0.5]), rcut=1.9, label="b"),
+        ]
+        atoms = [Atom(index=0, species_string="Li")]
+        frames = [
+            Structure(self.lattice, ["Li"], [[0.30, 0.5, 0.5]]),
+            Structure(self.lattice, ["Li"], [[0.55, 0.5, 0.5]]),
+            Structure(self.lattice, ["Li"], [[0.30, 0.5, 0.5]]),
+        ]
+
+        # Pre-populate caller objects with prior analysis state to ensure they stay untouched
+        sites[0].trajectory = [[99]]
+        sites[0].contains_atoms = [99]
+        sites[0].transitions[1] = 7
+        atoms[0].trajectory = [99]
+        atoms[0].in_site = 99
+        atoms[0].committed_site = 99
+        atoms[0].update_recent_site(99)
+
+        t_plain = Trajectory(sites=sites, atoms=atoms)
+        t_plain.trajectory_from_structures(frames)
+
+        # Building a second trajectory from the same sites/atoms (or from t_plain's objects)
+        # must NOT clear t_plain or caller's objects.
+        t_commit = Trajectory(sites=sites, atoms=atoms, commitment_radius=0.5)
+        t_from_plain = Trajectory(sites=t_plain.sites, atoms=t_plain.atoms, commitment_radius=0.5)
+        t_commit.trajectory_from_structures(frames)
+        t_from_plain.trajectory_from_structures(frames[:2])
+
+        # t_plain still has its full uncommitted results
+        self.assertEqual(t_plain.atoms_trajectory, [[0], [1], [0]])
+        self.assertEqual(t_plain.sites[0].transitions, Counter({1: 1}))
+        self.assertEqual(t_plain.sites[1].transitions, Counter({0: 1}))
+
+        # t_commit has committed results (excursion to b_edge does not commit)
+        self.assertEqual(t_commit.atoms_trajectory, [[0], [0], [0]])
+        self.assertEqual(t_commit.sites[0].transitions, Counter())
+
+        # t_from_plain has only 2 frames
+        self.assertEqual(t_from_plain.atoms_trajectory, [[0], [0]])
+
+        # Caller's original sites and atoms were never modified
+        self.assertEqual(sites[0].trajectory, [[99]])
+        self.assertEqual(sites[0].contains_atoms, [99])
+        self.assertEqual(sites[0].transitions, Counter({1: 7}))
+        self.assertEqual(atoms[0].trajectory, [99])
+        self.assertEqual(atoms[0].in_site, 99)
+        self.assertEqual(atoms[0].committed_site, 99)
+        self.assertEqual(atoms[0].most_recent_site, 99)
+        self.assertEqual(atoms[0].species_string, "Li")
+        self.assertEqual(t_plain.atoms[0].species_string, "Li")
+
+    def test_site_newid_does_not_advance_and_indices_preserved_for_all_subclasses(self):
+        """Copying sites in Trajectory.__init__ keeps original indices and does not advance Site._newid."""
+        cases = [
+            ("SphericalSite", [
+                SphericalSite(frac_coords=np.array([0.2, 0.5, 0.5]), rcut=1.0, label="s0"),
+                SphericalSite(frac_coords=np.array([0.8, 0.5, 0.5]), rcut=1.5, label="s1"),
+            ]),
+            ("VoronoiSite", [
+                VoronoiSite(frac_coords=np.array([0.2, 0.5, 0.5]), label="v0"),
+                VoronoiSite(frac_coords=np.array([0.8, 0.5, 0.5]), label="v1"),
+            ]),
+            ("DynamicVoronoiSite", [
+                DynamicVoronoiSite(reference_indices=[0, 1], label="d0", reference_center=[0.2, 0.5, 0.5]),
+                DynamicVoronoiSite(reference_indices=[2, 3], label="d1", reference_center=[0.8, 0.5, 0.5]),
+            ]),
+            ("PolyhedralSite", [
+                PolyhedralSite(vertex_indices=[0, 1, 2, 3], label="p0", reference_center=[0.46, 0.5, 0.5]),
+                PolyhedralSite(vertex_indices=[0, 1, 2, 4], label="p1", reference_center=[0.54, 0.5, 0.5]),
+            ]),
+        ]
+        for name, sites in cases:
+            with self.subTest(site_type=name):
+                expected_indices = [s.index for s in sites]
+                expected_labels = [s.label for s in sites]
+                newid_before = Site._newid
+                traj = Trajectory(sites=sites, atoms=[Atom(index=0)])
+                self.assertEqual(Site._newid, newid_before)
+                self.assertEqual([s.index for s in traj.sites], expected_indices)
+                self.assertEqual([s.label for s in traj.sites], expected_labels)
+                for orig, copied in zip(sites, traj.sites):
+                    self.assertIsNot(orig, copied)
+                    self.assertIs(type(orig), type(copied))
+
+    def test_voronoi_site_copy_isolates_mutable_arrays(self):
+        """VoronoiSite copies do not share frac_coords arrays with originals."""
+        orig = VoronoiSite(frac_coords=np.array([0.2, 0.5, 0.5]), label="v")
+        traj = Trajectory(sites=[orig], atoms=[Atom(index=0)])
+        copied = traj.sites[0]
+        self.assertIsNot(copied.frac_coords, orig.frac_coords)
+        orig.frac_coords[0] = 0.9
+        np.testing.assert_array_equal(copied.frac_coords, [0.2, 0.5, 0.5])
+
+    def test_voronoi_site_copy_isolates_nested_mutable_coords(self):
+        """VoronoiSite copies isolate nested mutable coords (list, tuple, object array)."""
+        structure = Structure(self.lattice, ["Li"], [[0.15, 0.2, 0.3]])
+        cases = [
+            ("list_with_array", lambda: [np.array(0.1), 0.2, 0.3]),
+            ("tuple_with_array", lambda: (np.array(0.1), 0.2, 0.3)),
+            ("object_array", lambda: np.array([np.array(0.1), 0.2, 0.3], dtype=object)),
+        ]
+        for name, make_coords in cases:
+            with self.subTest(variant=name):
+                Site.reset_index()
+                orig_sites = [
+                    VoronoiSite(frac_coords=make_coords(), label="v0"),
+                    VoronoiSite(frac_coords=np.array([0.4, 0.2, 0.3]), label="v1"),
+                ]
+                atoms = [Atom(index=0)]
+                t1 = Trajectory(sites=orig_sites, atoms=atoms)
+                t2 = Trajectory(sites=orig_sites, atoms=atoms)
+
+                # Mutate the nested array inside t2's copied site in place
+                t2.sites[0].frac_coords[0][...] = 0.65
+
+                # Original and t1 are completely unaffected
+                self.assertAlmostEqual(float(orig_sites[0].frac_coords[0]), 0.1)
+                self.assertAlmostEqual(float(t1.sites[0].frac_coords[0]), 0.1)
+                self.assertAlmostEqual(float(t2.sites[0].frac_coords[0]), 0.65)
+
+                # t1 still assigns the atom at x=0.15 to site 0, whereas t2 assigns to site 1
+                t1.append_timestep(structure, t=1)
+                t2.append_timestep(structure, t=1)
+                self.assertEqual(t1.atoms_trajectory, [[0]])
+                self.assertEqual(t2.atoms_trajectory, [[1]])
+
+    def test_dynamic_voronoi_site_copy_isolates_state_and_geometry(self):
+        """DynamicVoronoiSite copies share no mutable arrays or lists during analysis."""
+        coords = [
+            [0.2, 0.5, 0.5], [0.4, 0.5, 0.5],
+            [0.6, 0.5, 0.5], [0.8, 0.5, 0.5],
+            [0.3, 0.5, 0.5],
+        ]
+        s1 = Structure(self.lattice, ["Re"] * 4 + ["O"], coords)
+        coords_shifted = [
+            [0.25, 0.5, 0.5], [0.45, 0.5, 0.5],
+            [0.65, 0.5, 0.5], [0.85, 0.5, 0.5],
+            [0.75, 0.5, 0.5],
+        ]
+        s2 = Structure(self.lattice, ["Re"] * 4 + ["O"], coords_shifted)
+
+        orig_sites = [
+            DynamicVoronoiSite(reference_indices=[0, 1], reference_center=[0.3, 0.5, 0.5]),
+            DynamicVoronoiSite(reference_indices=[2, 3], reference_center=[0.7, 0.5, 0.5]),
+        ]
+        orig_atoms = [Atom(index=4)]
+
+        t1 = Trajectory(sites=orig_sites, atoms=orig_atoms)
+        t1.append_timestep(s1, t=1)
+        t2 = Trajectory(sites=orig_sites, atoms=orig_atoms)
+        t2.append_timestep(s2, t=1)
+
+        # Originals never had _centre_coords calculated
+        self.assertIsNone(orig_sites[0]._centre_coords)
+        self.assertIsNone(orig_sites[1]._centre_coords)
+
+        # t1 and t2 have distinct calculated centres and distinct trajectories
+        np.testing.assert_allclose(t1.sites[0].centre, [0.3, 0.5, 0.5])
+        np.testing.assert_allclose(t2.sites[0].centre, [0.35, 0.5, 0.5])
+        self.assertEqual(t1.atoms_trajectory, [[0]])
+        self.assertEqual(t2.atoms_trajectory, [[1]])
+
+        # Mutating original reference_indices or reference_center does not affect copies
+        self.assertIsNot(t1.sites[0].reference_indices, orig_sites[0].reference_indices)
+        self.assertIsNot(t1.sites[0].reference_center, orig_sites[0].reference_center)
+        orig_sites[0].reference_indices.append(99)
+        orig_sites[0].reference_center[0] = 0.99
+        self.assertEqual(t1.sites[0].reference_indices, [0, 1])
+        np.testing.assert_allclose(t1.sites[0].reference_center, [0.3, 0.5, 0.5])
+
+    def test_polyhedral_site_copy_isolates_state_and_geometry(self):
+        """PolyhedralSite copies share no mutable arrays, triangles, or caches during analysis."""
+        vertices = [
+            (5.0, 5.0, 6.0), (5.0, 4.134, 4.5), (5.0, 5.866, 4.5),
+            (3.4, 5.0, 5.0), (6.6, 5.0, 5.0),
+        ]
+        s_a = Structure(self.lattice, ["S"] * 5 + ["Li"],
+                        vertices + [(4.6, 5.0, 5.0)], coords_are_cartesian=True)
+        s_b = Structure(self.lattice, ["S"] * 5 + ["Li"],
+                        [np.add(v, (0.0, 1.0, 0.0)) for v in vertices] + [(5.4, 6.0, 5.0)],
+                        coords_are_cartesian=True)
+
+        orig_sites = [
+            PolyhedralSite(vertex_indices=[0, 1, 2, 3], reference_center=[0.46, 0.5, 0.5]),
+            PolyhedralSite(vertex_indices=[0, 1, 2, 4], reference_center=[0.54, 0.5, 0.5]),
+        ]
+        orig_atoms = [Atom(index=5)]
+
+        t1 = Trajectory(sites=orig_sites, atoms=orig_atoms)
+        t1.append_timestep(s_a, t=1)
+
+        # Build t2 from t1.sites (which already have _triangles, _vertex_coords, _planes, etc.)
+        t2 = Trajectory(sites=t1.sites, atoms=t1.atoms)
+        t2.append_timestep(s_b, t=1)
+
+        # Originals untouched
+        self.assertIsNone(orig_sites[0]._vertex_coords)
+        self.assertIsNone(orig_sites[0]._triangles)
+        self.assertEqual(orig_sites[0].trajectory, [])
+
+        # t1 and t2 have distinct vertex coords, trajectories, and unshared mutable arrays
+        self.assertEqual(t1.atoms_trajectory, [[0]])
+        self.assertEqual(t2.atoms_trajectory, [[1]])
+        self.assertIsNot(t1.sites[0].vertex_indices, t2.sites[0].vertex_indices)
+        self.assertIsNot(t1.sites[0].reference_center, t2.sites[0].reference_center)
+        self.assertIsNot(t1.sites[0]._triangles, t2.sites[0]._triangles)
+        self.assertFalse(np.allclose(t1.sites[0].vertex_coords, t2.sites[0].vertex_coords))
+
+        # Mutating original vertex_indices / reference_center / t1._triangles does not affect t2
+        orig_sites[0].vertex_indices.append(99)
+        orig_sites[0].reference_center[0] = 0.99
+        t1_tri_before = t2.sites[0]._triangles.copy()
+        t1.sites[0]._triangles[0, 0] = 999
+        self.assertEqual(t2.sites[0].vertex_indices, [0, 1, 2, 3])
+        np.testing.assert_allclose(t2.sites[0].reference_center, [0.46, 0.5, 0.5])
+        np.testing.assert_array_equal(t2.sites[0]._triangles, t1_tri_before)
 
 
 if __name__ == '__main__':

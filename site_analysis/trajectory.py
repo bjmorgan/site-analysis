@@ -27,6 +27,7 @@ Note:
     ...              .build())
 """
 
+import copy
 import warnings
 from collections import Counter
 from collections.abc import Iterable
@@ -66,11 +67,13 @@ class Trajectory:
         """Initialise a Trajectory object for site analysis of simulation trajectories.
         
         This constructor ensures all sites are of the same type and initialises the
-        appropriate site collection based on the type of sites provided. The atoms
-        and sites are reset, so the analysis starts afresh: any trajectories,
-        recent-site histories, committed sites and transition counts they hold
-        from an earlier analysis are cleared, and each atom's current site and
-        coordinates are unset until the first structure is analysed.
+        appropriate site collection based on the type of sites provided. The
+        trajectory stores reset copies of the atoms and sites it is given, leaving
+        the caller's objects unchanged: any trajectories, recent-site histories,
+        committed sites and transition counts from an earlier analysis are cleared
+        on the copies, and each copied atom's current site and coordinates are
+        unset until the first structure is analysed. Copied sites keep their
+        indices and ``Site._newid`` does not advance.
         
         Args:
             sites: list of Site objects (must all be of the same type).
@@ -117,18 +120,20 @@ class Trajectory:
             collection_class = site_collection_map[site_type]
         except KeyError:
             raise TypeError(f"Site type {site_type} not recognised for Trajectory initialisation")
-        self.site_collection = collection_class(sites)
+        copied_sites = [copy.copy(site) for site in sites]
+        copied_atoms = [copy.copy(atom) for atom in atoms]
+        self.site_collection = collection_class(copied_sites)
         
         self.sites = self.site_collection.sites
-        self.atoms = atoms
+        self.atoms = copied_atoms
         self.timesteps: list[int] = []
-        self.atom_lookup = {a.index: i for i, a in enumerate(atoms)}
+        self.atom_lookup = {a.index: i for i, a in enumerate(self.atoms)}
         self.site_lookup = {s.index: i for i, s in enumerate(self.sites)}
         self._commitment_radius = (dict(commitment_radius)
                                    if isinstance(commitment_radius, dict)
                                    else commitment_radius)
         self._commitment_radii = self._resolve_commitment_radii(
-            sites, self._commitment_radius)
+            self.sites, self._commitment_radius)
         self.reset()
 
     @staticmethod

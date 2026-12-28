@@ -116,6 +116,17 @@ class PolyhedralSite(Site):
         self._pbc_cached_raw_frac: np.ndarray | None = None
         self.reference_center = reference_center
 
+    def __copy__(self) -> PolyhedralSite:
+        """Return a copy of this site with independent geometry attributes."""
+        copied = self.__class__.__new__(self.__class__)
+        copied.__dict__.update(self.__dict__)
+        copied.vertex_indices = list(self.vertex_indices)
+        if self.reference_center is not None:
+            copied.reference_center = self.reference_center.copy()
+        if self._triangles is not None:
+            copied._triangles = self._triangles.copy()
+        return copied
+
     def __repr__(self) -> str:
         string = ('site_analysis.PolyhedralSite('
                   f'index={self.index}, '

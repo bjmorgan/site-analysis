@@ -4,6 +4,16 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Changed
+
+- `Trajectory.__init__` now stores reset copies of the atoms and sites it is given, leaving the caller's objects unchanged, so reusing the same sites or atoms across trajectories no longer shares state or clears an earlier trajectory's results. Copied sites keep their original indices and `Site._newid` does not advance. This is a breaking change for code that reads results from the originally passed `sites` or `atoms` objects instead of `trajectory.sites` or `trajectory.atoms` (#96).
+
+### Deprecated
+
+- `TrajectoryBuilder.with_existing_atoms()` is deprecated and issues a `FutureWarning`, and will be removed in version 2.0. Use `with_mobile_species()`, or `Trajectory(sites=..., atoms=...)` to track a specific subset of atoms (#96).
+
 ## [1.11.0] - 2026-10-23
 
 ### Added

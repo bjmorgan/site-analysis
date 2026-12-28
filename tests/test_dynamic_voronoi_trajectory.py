@@ -37,12 +37,14 @@ class DynamicVoronoiTrajectoryIntegrationTestCase(unittest.TestCase):
 		trajectory.analyse_structure(structure)
 		
 		# Verify that the O atom is assigned to the site
-		self.assertEqual(o_atom.in_site, site.index)
-		self.assertIn(o_atom.index, site.contains_atoms)
+		traj_atom = trajectory.atoms[0]
+		traj_site = trajectory.sites[0]
+		self.assertEqual(traj_atom.in_site, traj_site.index)
+		self.assertIn(traj_atom.index, traj_site.contains_atoms)
 		
 		# Verify the site center is calculated correctly
 		# The center should be at (0.5, 0.5, 0.5)
-		np.testing.assert_array_almost_equal(site.centre, np.array([0.5, 0.5, 0.5]))
+		np.testing.assert_array_almost_equal(traj_site.centre, np.array([0.5, 0.5, 0.5]))
 		
 	def test_dynamic_voronoi_sites_simple2(self):
 		"""Test a simple structure with two metal atoms and one oxygen atom.
@@ -73,12 +75,14 @@ class DynamicVoronoiTrajectoryIntegrationTestCase(unittest.TestCase):
 		trajectory.analyse_structure(structure)
 		
 		# Verify that the O atom is assigned to the site
-		self.assertEqual(o_atom.in_site, site.index)
-		self.assertIn(o_atom.index, site.contains_atoms)
+		traj_atom = trajectory.atoms[0]
+		traj_site = trajectory.sites[0]
+		self.assertEqual(traj_atom.in_site, traj_site.index)
+		self.assertIn(traj_atom.index, traj_site.contains_atoms)
 		
 		# Verify the site center is calculated correctly
-		# The center should be at (0.5, 0.5, 0.5)
-		np.testing.assert_array_almost_equal(site.centre, np.array([0.0, 0.25, 0.0]))
+		# The center should be at (0.0, 0.25, 0.0)
+		np.testing.assert_array_almost_equal(traj_site.centre, np.array([0.0, 0.25, 0.0]))
 	
 	def test_dynamic_voronoi_sites_multiple(self):
 		"""Test a structure with multiple sites and oxygen atoms.
@@ -121,16 +125,18 @@ class DynamicVoronoiTrajectoryIntegrationTestCase(unittest.TestCase):
 		trajectory.analyse_structure(structure)
 		
 		# Verify that O0 (index 3) is assigned to site1 (Re0-Re1)
-		self.assertEqual(trajectory.atom_by_index(3).in_site, site1.index)
-		self.assertIn(3, site1.contains_atoms)
+		traj_site1 = trajectory.site_by_index(site1.index)
+		traj_site2 = trajectory.site_by_index(site2.index)
+		self.assertEqual(trajectory.atom_by_index(3).in_site, traj_site1.index)
+		self.assertIn(3, traj_site1.contains_atoms)
 		
 		# Verify that O1 (index 4) is assigned to site2 (Re1-Re2)
-		self.assertEqual(trajectory.atom_by_index(4).in_site, site2.index)
-		self.assertIn(4, site2.contains_atoms)
+		self.assertEqual(trajectory.atom_by_index(4).in_site, traj_site2.index)
+		self.assertIn(4, traj_site2.contains_atoms)
 		
 		# Verify the site centers are calculated correctly
-		np.testing.assert_array_almost_equal(site1.centre, np.array([0.4, 0.4, 0.5]))
-		np.testing.assert_array_almost_equal(site2.centre, np.array([0.6, 0.4, 0.5]))
+		np.testing.assert_array_almost_equal(traj_site1.centre, np.array([0.4, 0.4, 0.5]))
+		np.testing.assert_array_almost_equal(traj_site2.centre, np.array([0.6, 0.4, 0.5]))
 		
 	def test_dynamic_voronoi_sites_reo3(self):
 		"""Test with a proper ReO3-type structure.
@@ -183,7 +189,8 @@ class DynamicVoronoiTrajectoryIntegrationTestCase(unittest.TestCase):
 		trajectory.analyse_structure(structure)
 		
 		# Verify each O atom is assigned to a site
-		for i, o_atom in enumerate(o_atoms):
+		self.assertEqual([a.index for a in trajectory.atoms], o_indices)
+		for i, o_atom in enumerate(trajectory.atoms):
 			# Each O atom should be assigned to a site
 			self.assertIsNotNone(o_atom.in_site)
 			
